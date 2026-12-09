@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Anmelden – TYN Sticker Printing{% endblock %}
+{% block content %}
+<div class="intro">
+  <span class="eyebrow">Sticker-Buch</span>
+  <p class="title">Sticker&shy;druck.</p>
+  <p class="lead">Bild hochladen, ich gebe es frei – und es landet als Sticker im Buch.</p>
+</div>
+<section class="card narrow peel">
+  <h1>Anmelden</h1>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Benutzername <input name="username" autocomplete="username" required autofocus></label>
+    <label>Passwort <input name="password" type="password" autocomplete="current-password" required></label>
+    <button>Anmelden</button>
+  </form>
+  <p class="muted">Noch kein Konto? Die Anmeldung geht nur mit einem Einladungslink.</p>
+</section>
+{% endblock %}

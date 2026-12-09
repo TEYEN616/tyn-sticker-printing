@@ -1,0 +1,83 @@
+services:
+  app:
+    build: ./app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    # Nur fuer nginx auf demselben Rechner erreichbar, nicht aus dem Netz
+    ports:
+      - "127.0.0.1:8000:8000"
+    # Haertung: Dateisystem schreibgeschuetzt (ausser /data und /tmp),
+    # keine Linux-Sonderrechte, keine Rechteausweitung
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    # Direkt im Netzwerk des Servers: nginx sieht so die echte IPv4- und IPv6-Adresse
+    # jedes Besuchers (wichtig fuer die Login-Drosselung). Lauscht selbst auf 80/443.
+    network_mode: host
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    # nginx startet als root (Ports 80/443) und wechselt dann zum Benutzer nginx;
+    # dafuer braucht es nur diese Rechte
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./nginx/common.conf:/etc/nginx/sites/common.conf:ro
+      - ./nginx/http-only.conf:/etc/nginx/sites/http-only.conf:ro
+      - ./nginx/https.conf:/etc/nginx/sites/https.conf:ro
+      - ./nginx/proxy.conf:/etc/nginx/snippets/proxy.conf:ro
+      - ./nginx/select-conf.sh:/select-conf.sh:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+    # Konfiguration waehlen (HTTP oder HTTPS), dann alle 6 Stunden neu laden,
+    # damit erneuerte Zertifikate greifen
+    command: /bin/sh -c 'sh /select-conf.sh || exit 1; (while :; do sleep 6h; nginx -s reload; done) & exec nginx -g "daemon off;"'
+
+  # Druckdienst: wandelt Bilder um und schickt sie an den Drucker im Heimnetz.
+  # Kein Port nach aussen, nur die App erreicht ihn im internen Docker-Netz.
+  cups:
+    build: ./cups
+    restart: unless-stopped
+    environment:
+      PRINTER_NAME: Laser
+      PRINTER_URI: ${PRINTER_URI:-ipp://drucker.fritz.box/ipp/print}
+    # Router (hier Standard-IP einer FritzBox) fest als DNS: liest Docker beim Booten die resolv.conf zu frueh, landet es bei
+    # oeffentlichem DNS, das *.fritz.box nicht kennt -> Drucker "kann nicht lokalisiert werden"
+    dns:
+      - 192.168.178.1
+    expose:
+      - "631"
+    security_opt:
+      - no-new-privileges:true
+
+  # Erneuert das Let's-Encrypt-Zertifikat automatisch (prueft alle 12 Stunden)
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt
+    entrypoint: /bin/sh -c 'trap exit TERM; while :; do certbot renew --quiet --webroot -w /var/www/certbot; sleep 12h & wait $${!}; done'

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <h1>Bild zum Drucken schicken</h1>
+  {% if remaining is none %}
+    <p class="muted">Als Admin hast du kein Kontingent.</p>
+  {% else %}
+    <div class="quota" aria-label="Diese Woche noch {{ remaining }} von {{ quota }} Bildern frei">
+      <span class="big">{{ remaining }}</span><span class="of">von {{ quota }} frei</span>
+    </div>
+    <p class="muted">Diese Woche noch <strong>{{ remaining }} von {{ quota }}</strong> Bildern frei. Das Kontingent startet jeden Montag neu.</p>
+  {% endif %}
+  {% if remaining is none or remaining > 0 %}
+  <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" class="upload-form"
+        data-label="{{ label_mm|join(',') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="file" name="bild" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required>
+    <div class="editor" hidden>
+      <canvas tabindex="0" role="img"
+              aria-label="Vorschau deines Stickers. Ziehen oder Pfeiltasten verschieben das Bild, Plus und Minus ändern die Größe."></canvas>
+      <label class="editor-zoom">Größe <input type="range" min="0" max="1000" step="1" data-zoom></label>
+      <div class="editor-tools">
+        <button type="button" class="secondary small-btn" data-act="fit">Ganzes Bild</button>
+        <button type="button" class="secondary small-btn" data-act="fill">Etikett füllen</button>
+        <button type="button" class="secondary small-btn" data-act="rotate">Drehen</button>
+        <button type="button" class="secondary small-btn" data-act="orient" aria-pressed="false">Hochkant</button>
+      </div>
+      <p class="muted small">So kommt dein Sticker aufs Etikett ({{ label_mm[0]|string|replace('.', ',') }} × {{ label_mm[1]|string|replace('.', ',') }} mm, schwarz-weiß). Bild ziehen zum Verschieben, mit zwei Fingern, Mausrad oder Regler die Größe ändern.</p>
+    </div>
+    <button>Hochladen</button>
+  </form>
+  <p class="muted">JPG, PNG, WEBP, GIF oder BMP, höchstens {{ max_mb }} MB. Gedruckt wird schwarz-weiß, erst nach meiner Freigabe.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Dein Sticker-Buch</h2>
+  {% if uploads %}
+  <ul class="grid">
+    {% for u in uploads %}
+    <li>
+      <img src="{{ url_for('image', upload_id=u.id) }}" alt="" loading="lazy">
+      <span class="badge {{ u.status }}">{{ status_labels[u.status] }}</span>
+      <span class="muted small">{{ u.created_at|datum }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Noch keine Bilder hochgeladen.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Registrieren – TYN Sticker Printing{% endblock %}
+{% block content %}
+<div class="intro">
+  <span class="eyebrow">Einladung</span>
+  <p class="title">Willkommen.</p>
+  <p class="lead">Leg dein Konto an – danach kannst du jede Woche Bilder für Sticker schicken.</p>
+</div>
+<section class="card narrow peel">
+  <h1>Konto anlegen</h1>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Einladungscode <input name="code" value="{{ code }}" required></label>
+    <label>Benutzername <input name="username" autocomplete="username" minlength="3" maxlength="30" required></label>
+    <label>Passwort (mind. 10 Zeichen) <input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+    <button>Konto anlegen</button>
+  </form>
+</section>
+{% endblock %}

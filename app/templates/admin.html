@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}Admin – TYN Sticker Printing{% endblock %}
+{% block content %}
+{% set used = start_label - 1 %}
+{% set free = per_sheet - used %}
+{% set on_sheet = queued[:free] %}
+<section class="card">
+  <h1>Nächster Etikettenbogen</h1>
+  <form method="get" action="{{ url_for('admin') }}" class="start-form">
+    <label>Drucken ab Etikett
+      <select name="start" data-autosubmit>
+        {% for n in range(1, per_sheet + 1) %}
+        <option value="{{ n }}" {{ 'selected' if n == start_label }}>{{ n }} (Reihe {{ (n - 1) // cols + 1 }}, Spalte {{ (n - 1) % cols + 1 }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <noscript><button class="secondary small-btn">Übernehmen</button></noscript>
+  </form>
+  <p><strong class="sheet-count">{{ on_sheet|length }} von {{ free }}</strong> freien Etiketten belegt (HERMA 9532, 63,5 × 33,9 mm){% if used %}, die ersten {{ used }} sind schon verbraucht{% endif %}.
+    {% if queued|length > free %}<span class="muted">Weitere {{ queued|length - free }} Bild(er) kommen auf den nächsten Bogen.</span>{% endif %}</p>
+  {% if used %}<p class="flash error small">HERMA empfiehlt, jeden Bogen nur einmal zu bedrucken. Sind schon Etiketten abgezogen, kann der Bogen im Drucker hängen bleiben – dann lieber einen neuen nehmen.</p>{% endif %}
+  <form method="post" action="{{ url_for('reorder_sheet') }}" id="reorder" hidden
+        data-queue="{{ queued|map(attribute='id')|join(',') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="start" value="{{ start_label }}">
+    <input type="hidden" name="order" value="">
+  </form>
+  {% if on_sheet|length > 1 or queued|length > free %}<p class="muted small sort-hint">Bilder per Drag &amp; Drop verschieben (am Handy: kurz gedrückt halten). Tastatur: Bild anklicken oder mit Tab wählen, Pfeiltasten verschieben, Enter speichert.</p>{% endif %}
+  <div class="sheet" aria-label="Vorschau des Bogens" data-sortable>
+    {% for i in range(per_sheet) %}
+      {% if i < used %}
+        <div class="label used" title="schon verbraucht"></div>
+      {% elif i - used < on_sheet|length %}
+        <div class="label filled" title="{{ on_sheet[i - used].username }}{{ ' (Kopie)' if on_sheet[i - used].copy_of }}" data-id="{{ on_sheet[i - used].id }}"
+             tabindex="0" aria-label="Bild von {{ on_sheet[i - used].username }}, Etikett {{ i + 1 }}"><img src="{{ url_for('image', upload_id=on_sheet[i - used].id) }}" alt="" loading="lazy" draggable="false" class="{{ 'rot' if on_sheet[i - used].id in rotated }}"></div>
+      {% else %}
+        <div class="label"></div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  <div class="actions">
+    <form method="post" action="{{ url_for('print_sheet', mode='drucken') }}"
+          data-confirm="HERMA-Bogen eingelegt? Ab Etikett {{ start_label }} werden {{ on_sheet|length }} Etikett(en) bedruckt, {{ free - on_sheet|length }} freie bleiben leer.">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="start" value="{{ start_label }}">
+      <button {{ 'disabled' if not on_sheet }}>Bogen drucken</button>
+    </form>
+    <form method="post" action="{{ url_for('print_sheet', mode='probe') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="start" value="{{ start_label }}">
+      <button class="secondary">Probedruck auf Normalpapier</button>
+    </form>
+  </div>
+  <p class="muted small">Probedruck: gleiche Anordnung mit Etikettenumrissen, ändert nichts an der Warteschlange. Auf normales Papier drucken und gegen einen HERMA-Bogen ins Licht halten. Am Drucker für Etiketten die Einstellung „dickes Papier“ bzw. „Etiketten“ wählen.</p>
+  {% if queued %}
+  <details>
+    <summary>Eingereihte Bilder ({{ queued|length }})</summary>
+    <ul class="grid" data-sortable>
+      {% for u in queued %}
+      <li data-id="{{ u.id }}" tabindex="0" aria-label="Bild von {{ u.username }}, Feld {{ loop.index }}">
+        <img src="{{ url_for('image', upload_id=u.id) }}" alt="" loading="lazy" draggable="false">
+        <span><strong>{{ u.username }}</strong>{% if u.copy_of %} <span class="badge">Kopie</span>{% endif %} · <span class="muted small">Feld {{ loop.index }}</span></span>
+        <form method="post" action="{{ url_for('add_copies', upload_id=u.id) }}" class="copy-form">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="number" name="anzahl" value="1" min="1" max="{{ per_sheet - 1 }}" required aria-label="Anzahl Kopien von diesem Bild">
+          <button class="secondary small-btn">Kopien drucken</button>
+        </form>
+        <div class="actions">
+          {% for action, label in [('gedruckt', 'Gedruckt ändern'), ('ablehnen', 'Ablehnen')] %}
+          <form method="post" action="{{ url_for('decide', upload_id=u.id, action=action) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="secondary small-btn">{{ label }}</button>
+          </form>
+          {% endfor %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Warteschlange (zu prüfen)</h2>
+  {% if pending %}
+  <ul class="grid">
+    {% for u in pending %}
+    <li>
+      <a href="{{ url_for('image', upload_id=u.id) }}" target="_blank"><img src="{{ url_for('image', upload_id=u.id) }}" alt="" loading="lazy"></a>
+      <span><strong>{{ u.username }}</strong> · <span class="muted small">{{ u.created_at|datum }}</span></span>
+      <span class="badge {{ u.status }}">{{ status_labels[u.status] }}</span>
+      <div class="actions">
+        {% for action, label in [('freigeben', 'Freigeben'), ('ablehnen', 'Ablehnen')] %}
+        <form method="post" action="{{ url_for('decide', upload_id=u.id, action=action) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="{{ 'secondary' if action == 'ablehnen' }}">{{ label }}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Keine neuen Bilder zu prüfen.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Einladungen</h2>
+  <form method="post" action="{{ url_for('create_invite') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button>Neuen Einladungslink erstellen</button>
+  </form>
+  <p class="muted small">Jeder Link gilt einmal und nur {{ link_minutes }} Minuten. Schick ihn direkt an die Person.</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Code</th><th>Erstellt</th><th>Gültig bis</th><th>Status</th><th></th></tr>
+    {% for i in invites %}
+    <tr>
+      <td><code>{{ i.code }}</code></td>
+      <td>{{ i.created_at|datum }}</td>
+      <td>{{ i.expires_at|datum or '–' }}</td>
+      <td>
+        {% if i.state == 'benutzt' %}benutzt von {{ i.username or 'gelöschtem Konto' }}
+        {% elif i.state == 'zurueckgezogen' %}zurückgezogen
+        {% elif i.state == 'abgelaufen' %}<span class="muted">abgelaufen</span>
+        {% else %}<span class="badge wartet">offen</span>{% endif %}
+      </td>
+      <td>
+        {% if i.state == 'offen' %}
+        <form method="post" action="{{ url_for('revoke_invite', code=i.code) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="secondary small-btn">Zurückziehen</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Zuletzt erledigt</h2>
+  <table>
+    <tr><th>Von</th><th>Hochgeladen</th><th>Status</th><th>Erledigt</th><th></th></tr>
+    {% for u in recent %}
+    <tr><td>{{ u.username }}{% if u.copy_of %} <span class="muted small">(Kopie)</span>{% endif %}</td><td>{{ u.created_at|datum }}</td><td>{{ status_labels[u.status] }}</td><td>{{ u.decided_at|datum }}</td>
+      <td>{% if u.status == 'gedruckt' %}
+        <form method="post" action="{{ url_for('decide', upload_id=u.id, action='drucken') }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="secondary small-btn">Nochmal auf Bogen</button>
+        </form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h2>Nutzer ({{ users|length }})</h2>
+  <p class="muted small">Passwörter sind nur als Hash gespeichert und für niemanden sichtbar. Bei vergessenem Passwort: Passwort-Link erzeugen und schicken ({{ link_minutes }} Minuten gültig, einmalig).</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Name</th><th>Seit</th><th>Bilder</th><th>Status</th><th></th></tr>
+    {% for u in users %}
+    <tr>
+      <td>{{ u.username }}{% if u.is_admin %} <span class="muted">(Admin)</span>{% endif %}</td>
+      <td>{{ u.created_at|datum }}</td>
+      <td>{{ u.upload_count }}</td>
+      <td>{% if u.disabled %}<span class="badge abgelehnt">gesperrt</span>{% else %}aktiv{% endif %}</td>
+      <td>
+        {% if u.id != user.id %}
+        <div class="actions">
+          <form method="post" action="{{ url_for('create_reset_link', user_id=u.id) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="secondary small-btn">Passwort-Link</button>
+          </form>
+          <form method="post" action="{{ url_for('set_user_state', user_id=u.id, action='entsperren' if u.disabled else 'sperren') }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="secondary small-btn">{{ 'Entsperren' if u.disabled else 'Sperren' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('delete_user', user_id=u.id) }}"
+                data-confirm="{{ u.username }} mit allen {{ u.upload_count }} Bildern endgültig löschen?">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="danger small-btn">Löschen</button>
+          </form>
+        </div>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endblock %}
