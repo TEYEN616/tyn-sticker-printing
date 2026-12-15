@@ -36,12 +36,13 @@ class AppTest(unittest.TestCase):
         self.prints = []
         printing.print_image_a4 = lambda path, name: self.prints.append(path) or 1
         self.sheets = []  # (Pfade, mit Umrissen?) je gedrucktem Bogen
-        printing.print_sheet = lambda paths, name, outlines=False, start=0: (
-            self.sheets.append((list(paths), outlines)) or self.starts.append(start) or 7)
+        printing.print_sheet = lambda paths, name, outlines=False, start=0, sheet=printing.DEFAULT_SHEET: (
+            self.sheets.append((list(paths), outlines)) or self.starts.append(start) or self.formats.append(sheet) or 7)
         self.starts = []  # Start-Etikett (0 = oben links) je gedrucktem Bogen
+        self.formats = []  # Etikettenbogen je gedrucktem Bogen
         with webapp.app.app_context():
             db = webapp.get_db()
-            for table in ("uploads", "password_resets", "invites", "users"):
+            for table in ("uploads", "password_resets", "invites", "users", "settings"):
                 db.execute(f"DELETE FROM {table}")
             for name, admin in (("admin", 1), ("freund", 0)):
                 db.execute("INSERT INTO users (username, pw_hash, is_admin, created_at) VALUES (?, ?, ?, ?)",
@@ -131,7 +132,7 @@ class AppTest(unittest.TestCase):
         admin = self.client("admin")
         self.post(admin, f"/admin/bild/{self.count('SELECT id FROM uploads')}/freigeben")
 
-        def broken(paths, name, outlines=False, start=0):
+        def broken(paths, name, outlines=False, start=0, sheet=None):
             raise printing.PrintError("Drucker aus")
         printing.print_sheet = broken
         self.post(admin, "/admin/bogen/drucken")
@@ -218,12 +219,11 @@ class AppTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             printing.render_sheet([path], start=24)
 
-    def test_sheet_layout_matches_herma_9532(self):
-        # Etikett 1 oben links und Etikett 24 unten rechts laut HERMA-Stanzvorlage
-        self.assertEqual(printing.label_box(0), (printing._px(7.21), printing._px(12.9),
-                                                 printing._px(70.71), printing._px(46.8)))
+    def test_sheet_layout_matches_avery_3475(self):
+        # Etikett 1 oben links und Etikett 24 unten rechts laut Avery-Zweckform-3475-Vorlage
+        self.assertEqual(printing.label_box(0), (0, printing._px(4.5), printing._px(70), printing._px(40.5)))
         x0, y0, x1, y1 = printing.label_box(23)
-        self.assertEqual((x1, y1), (printing._px(202.79), printing._px(284.1)))
+        self.assertEqual((x1, y1), (printing.A4[0], printing._px(292.5)))  # buendig am rechten Blattrand
         path = os.path.join(os.environ["DATA_DIR"], "hoch.png")
         Image.new("RGB", (100, 400), "black").save(path)  # Hochformat wird ins quere Etikett gedreht
         page = Image.open(io.BytesIO(printing.render_sheet([path])))
@@ -246,6 +246,52 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.upload(c, b"kein bild, nur text").status_code, 302)  # Meldung statt Absturz
         with c.session_transaction() as s:
             self.assertIn("kein gueltiges Bild", s["_flashes"][0][1])
+        self.assertEqual(self.count("SELECT COUNT(*) FROM uploads"), 0)
+
+    def latest_upload(self):
+        with webapp.app.app_context():
+            name = webapp.get_db().execute("SELECT filename FROM uploads ORDER BY id DESC").fetchone()[0]
+        with Image.open(os.path.join(webapp.UPLOAD_DIR, name)) as img:
+            img.load()
+        return img
+
+    def test_pdf_signature_is_cropped_and_sharp(self):
+        # Acrobat-Fall: kleine Unterschrift unten rechts auf einer leeren A4-Seite
+        doc = webapp.pymupdf.open()
+        page = doc.new_page(width=595, height=842)
+        page.draw_line((400, 700), (520, 740), width=1.5)
+        c = self.client("admin")
+        self.post(c, "/hochladen", bild=(io.BytesIO(doc.tobytes()), "unterschrift.pdf"))
+        img = self.latest_upload()
+        self.assertEqual(img.mode, "RGBA")
+        self.assertIn(max(img.size), (webapp.MAX_SIDE - 1, webapp.MAX_SIDE))  # nur der Strich, in voller Aufloesung
+        self.assertAlmostEqual(img.width / img.height, 124 / 44, delta=0.4)  # 120 x 40 pt plus Rand
+        self.assertEqual(img.getpixel((0, 0))[3], 0)  # Hintergrund bleibt transparent
+
+    def test_svg_upload_becomes_png_without_script(self):
+        svg = (b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">'
+               b'<script>alert(1)</script><rect x="10" y="10" width="80" height="30" fill="black"/></svg>')
+        c = self.client("admin")
+        self.post(c, "/hochladen", bild=(io.BytesIO(svg), "logo.svg"))
+        img = self.latest_upload()
+        self.assertEqual(img.format, "PNG")
+        self.assertIn(max(img.size), (webapp.MAX_SIDE - 1, webapp.MAX_SIDE))
+        self.assertAlmostEqual(img.width / img.height, 84 / 34, delta=0.3)
+        self.assertEqual(img.getpixel((img.width // 2, img.height // 2)), (0, 0, 0, 255))
+        # wird auf dem Etikett eingepasst gedruckt
+        x0, y0, x1, y1 = printing.label_box(0, inset=True)
+        page = Image.open(io.BytesIO(printing.render_sheet([img.filename])))
+        bx0, by0, bx1, by1 = Image.eval(page, lambda v: 255 - v).getbbox()
+        self.assertTrue(x0 <= bx0 and y0 <= by0 and bx1 <= x1 and by1 <= y1)
+
+    def test_broken_or_empty_vector_is_refused(self):
+        c = self.client("admin")
+        empty = webapp.pymupdf.open()
+        empty.new_page()
+        for data, fname in [(b"<svg kaputt", "a.svg"), (b"%PDF-1.7 Muell", "b.pdf"), (empty.tobytes(), "leer.pdf")]:
+            self.post(c, "/hochladen", bild=(io.BytesIO(data), fname))
+            with c.session_transaction() as s:
+                self.assertIn("kein gueltiges Bild", s["_flashes"][-1][1], fname)
         self.assertEqual(self.count("SELECT COUNT(*) FROM uploads"), 0)
 
     def test_password_link_works_once_and_logs_out(self):
@@ -322,7 +368,7 @@ class AppTest(unittest.TestCase):
             raise printing.PrintError("aus")
         printing.print_sheet = broken
         self.post(admin, "/admin/bogen/drucken")
-        printing.print_sheet = lambda paths, name, outlines=False, start=0: self.sheets.append((list(paths), outlines))
+        printing.print_sheet = lambda paths, name, outlines=False, start=0, sheet=None: self.sheets.append((list(paths), outlines))
         self.post(admin, "/admin/bogen/drucken")
         self.assertEqual(self.printed_names(), ["f01.png", "f00.png"])
 
@@ -333,9 +379,64 @@ class AppTest(unittest.TestCase):
         self.assertEqual(self.client().post("/admin/bogen/reihenfolge", data={"order": f"{b},{a}"}).status_code, 400)
         self.assertEqual(self.count("SELECT COUNT(*) FROM uploads WHERE queue_pos IS NOT NULL"), 0)
 
+    def test_herma_layout_still_matches_stencil(self):
+        # alter Bogen HERMA 9532, Masse aus der Stanzvorlage
+        box = lambda i: printing.label_box(i, sheet="herma9532")
+        self.assertEqual(box(0), (printing._px(7.21), printing._px(12.9), printing._px(70.71), printing._px(46.8)))
+        self.assertEqual(box(23)[2:], (printing._px(202.79), printing._px(284.1)))
+        path = os.path.join(os.environ["DATA_DIR"], "quer.png")
+        Image.new("RGB", (400, 100), "black").save(path)
+        page = Image.open(io.BytesIO(printing.render_sheet([path], start=23, sheet="herma9532")))
+        bx0, by0, bx1, by1 = Image.eval(page, lambda v: 255 - v).getbbox()
+        lx0, ly0, lx1, ly1 = printing.label_box(23, inset=True, sheet="herma9532")
+        self.assertTrue(lx0 <= bx0 and ly0 <= by0 and bx1 <= lx1 and by1 <= ly1)
+
+    def test_admin_switches_sheet_format(self):
+        admin, friend = self.client("admin"), self.client("freund")
+        self.queue_files(2)
+        self.assertIn(b"Avery Zweckform 3475, 70 \xc3\x97 36 mm", admin.get("/admin").data)
+        r = self.post(admin, "/admin/bogen/format", bogen="herma9532", start="3")
+        self.assertEqual(r.headers["Location"], "/admin?start=3")
+        page = admin.get("/admin").data
+        self.assertIn(b"HERMA 9532, 63,5 \xc3\x97 33,9 mm", page)
+        self.assertIn(b'class="sheet herma9532"', page)
+        self.assertIn(b'data-label="63.5,33.9,1.5"', friend.get("/").data)  # Editor nutzt denselben Bogen
+        self.post(admin, "/admin/bogen/probe")
+        self.post(admin, "/admin/bogen/drucken")
+        self.assertEqual(self.formats, ["herma9532", "herma9532"])
+        self.assertEqual(self.post(admin, "/admin/bogen/format", bogen="quatsch").status_code, 400)
+        self.assertEqual(self.post(friend, "/admin/bogen/format", bogen="avery3475").status_code, 403)
+        self.post(admin, "/admin/bogen/format", bogen="avery3475")
+        self.assertIn(b'data-label="70.0,36.0,4.0"', friend.get("/").data)
+
+    def test_several_queued_images_at_once(self):
+        a, b, c, d = self.queue_files(4)
+        waiting = self.queue_files(1, status="wartet")[-1]
+        admin = self.client("admin")
+        r = self.post(admin, "/admin/bilder/auswahl", action="ablehnen", ids=[str(a), str(c), str(waiting), "x"], offen="1")
+        self.assertEqual(r.headers["Location"], "/admin?offen=1#eingereiht")  # Liste bleibt aufgeklappt
+        self.post(admin, "/admin/bilder/auswahl", action="gedruckt", ids=[str(b)], offen="1")
+        status = lambda i: self.count("SELECT status FROM uploads WHERE id = ?", i)
+        self.assertEqual([status(i) for i in (a, b, c, d, waiting)],
+                         ["abgelehnt", "gedruckt", "abgelehnt", "freigegeben", "wartet"])  # Wartende bleiben
+        self.assertIn(b'<details id="eingereiht" open>', admin.get("/admin?offen=1").data)
+        self.assertIn(b"Keine Bilder", self.flash_after(admin, "/admin/bilder/auswahl", action="ablehnen"))
+        self.assertEqual(self.post(admin, "/admin/bilder/auswahl", action="loeschen", ids=[str(d)]).status_code, 400)
+        friend = self.client("freund")
+        self.post(friend, "/admin/bilder/auswahl", action="ablehnen", ids=[str(d)])
+        self.assertEqual(status(d), "freigegeben")
+        # Einzelaktion aus der Liste haelt sie ebenfalls offen
+        r = self.post(admin, f"/admin/bild/{d}/ablehnen", offen="1")
+        self.assertEqual(r.headers["Location"], "/admin?offen=1#eingereiht")
+
+    def flash_after(self, c, url, **data):
+        self.post(c, url, **data)
+        with c.session_transaction() as s:
+            return s["_flashes"][-1][1].encode()
+
     def test_upload_page_knows_label_size_and_accepts_jpeg(self):
         friend = self.client("freund")
-        self.assertIn(b'data-label="63.5,33.9,1.5"', friend.get("/").data)
+        self.assertIn(b'data-label="70.0,36.0,4.0"', friend.get("/").data)
         buf = io.BytesIO()
         Image.new("RGB", (900, 438), "white").save(buf, "JPEG", quality=92)  # wie der Editor es schickt
         self.post(friend, "/hochladen", bild=(io.BytesIO(buf.getvalue()), "katze-sticker.jpg"))

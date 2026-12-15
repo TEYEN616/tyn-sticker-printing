@@ -1,7 +1,8 @@
 // Sicherheitsabfrage fuer Formulare mit data-confirm (statt Inline-JavaScript,
 // damit die Content-Security-Policy kein 'unsafe-inline' braucht)
 document.addEventListener("submit", function (event) {
-  var message = event.target.getAttribute("data-confirm");
+  var button = event.submitter;  // Rueckfrage am Knopf geht vor (Formulare mit mehreren Knoepfen)
+  var message = (button && button.getAttribute("data-confirm")) || event.target.getAttribute("data-confirm");
   if (message && !window.confirm(message)) {
     event.preventDefault();
   }
@@ -45,6 +46,26 @@ document.querySelectorAll('input[type="password"]').forEach(function (input) {
   });
   wrap.appendChild(button);
 });
+
+// Mehrfachauswahl "Eingereihte Bilder": "Alle auswaehlen" und Zaehler
+(function () {
+  var all = document.querySelector("[data-select-all]");
+  if (!all) return;
+  var boxes = document.querySelectorAll('input[name="ids"][form="bulk"]');
+  var picked = document.querySelector("[data-picked]");
+  function update() {
+    var n = Array.prototype.filter.call(boxes, function (b) { return b.checked; }).length;
+    all.checked = n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+    picked.textContent = n ? n + " ausgewählt" : "";
+  }
+  all.addEventListener("change", function () {
+    boxes.forEach(function (b) { b.checked = all.checked; });
+    update();
+  });
+  boxes.forEach(function (b) { b.addEventListener("change", update); });
+  update();
+})();
 
 // Auswahlfelder mit data-autosubmit senden ihr Formular sofort (z. B. "Drucken ab Etikett")
 document.querySelectorAll("select[data-autosubmit]").forEach(function (select) {
@@ -118,7 +139,7 @@ document.querySelectorAll("select[data-autosubmit]").forEach(function (select) {
       }
     }
     function onControl(node) {
-      return node.closest("button, a, input, select, summary, form");
+      return node.closest("button, a, input, select, summary, form, label");
     }
 
     // Maus: ab 5 px Bewegung wird gezogen, ein normaler Klick bleibt ein Klick
@@ -299,6 +320,8 @@ document.querySelectorAll("select[data-autosubmit]").forEach(function (select) {
     var file = input.files[0];
     if (!file) return;
     name = file.name.replace(/\.[^.]*$/, "") || "bild";
+    // Vektor (SVG/PDF) nicht im Browser zu JPEG machen: der Server rastert es gestochen scharf
+    if (/svg|pdf/i.test(file.type) || /\.(svg|pdf)$/i.test(file.name)) return;
     createImageBitmap(file, { imageOrientation: "from-image" })
       .catch(function () { return createImageBitmap(file); })  // aeltere Browser kennen die Option nicht
       .then(function (b) {

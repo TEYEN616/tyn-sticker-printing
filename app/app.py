@@ -1,6 +1,7 @@
 """Sticker-Print: Freunde laden Bilder hoch, ich gebe sie zum Druck frei."""
 import datetime as dt
 import hashlib
+import io
 import os
 import secrets
 import sqlite3
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    send_from_directory, session, url_for)
+import pymupdf
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -29,6 +31,7 @@ LINK_TTL = dt.timedelta(minutes=int(os.environ.get("LINK_TTL_MINUTES", "60")))
 # Schutz vor "Decompression Bombs": Pillow bricht erst beim Doppelten ab, also max. 40 Megapixel
 Image.MAX_IMAGE_PIXELS = 20_000_000
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "GIF", "BMP"}
+ALLOWED_TEXT = "JPG, PNG, WEBP, GIF, BMP, SVG, PDF"
 
 # Vergleichs-Hash fuer nicht existierende Nutzer: der Login rechnet immer einen Hash durch,
 # damit die Antwortzeit keinen gueltigen Benutzernamen verraet
@@ -75,6 +78,10 @@ CREATE TABLE IF NOT EXISTS password_resets (
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at    TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (      -- Einstellungen des Admins, z. B. eingelegter Etikettenbogen
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 """
 
@@ -325,6 +332,12 @@ def reset_password(token):
     return render_template("reset.html", username=row["username"])
 
 
+def current_sheet():
+    """Vom Admin gewaehlter Etikettenbogen (Schluessel aus printing.SHEETS)."""
+    row = get_db().execute("SELECT value FROM settings WHERE key = 'sheet'").fetchone()
+    return row["value"] if row and row["value"] in printing.SHEETS else printing.DEFAULT_SHEET
+
+
 # ---------------------------------------------------------------- Upload
 @app.route("/")
 @login_required
@@ -336,7 +349,46 @@ def index():
     remaining = None if user["is_admin"] else max(0, WEEKLY_QUOTA - used_this_week(user["id"]))
     return render_template("index.html", uploads=uploads, remaining=remaining,
                            quota=WEEKLY_QUOTA, max_mb=MAX_UPLOAD_MB,
-                           label_mm=(printing.LABEL_W_MM, printing.LABEL_H_MM, printing.INSET_MM))
+                           label_mm=tuple(printing.SHEETS[current_sheet()][k] for k in ("w", "h", "inset")))
+
+
+def vector_kind(head):
+    """'pdf' oder 'svg', wenn die Datei eine Vektorgrafik ist (am Inhalt erkannt, nicht am Namen)."""
+    if b"%PDF-" in head[:1024]:
+        return "pdf"
+    start = head[:4096].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if start.startswith(b"<") and b"<svg" in start:
+        return "svg"
+    return None
+
+
+def rasterize_vector(data, kind):
+    """Erste Seite einer PDF/SVG auf den Inhalt zuschneiden und gestochen scharf rastern.
+
+    Eine Acrobat-Unterschrift liegt oft klein auf einer ganzen A4-Seite: erst grob rendern und den
+    Inhalt suchen, dann nur diesen Ausschnitt mit MAX_SIDE Pixeln (laengste Seite) neu rendern.
+    Ergebnis ist RGBA mit transparentem Hintergrund; beim Druck wird es auf Weiss gelegt.
+    """
+    with pymupdf.open(stream=data, filetype=kind) as doc:
+        if doc.page_count < 1:
+            raise ValueError("leeres Dokument")
+        page = doc[0]
+        page.remove_rotation()  # gedrehte PDF-Seiten: Ausschnitt-Koordinaten = Bildkoordinaten
+        area = page.rect
+        if area.is_empty:
+            raise ValueError("Seite ohne Groesse")
+        z = 800 / max(area.width, area.height)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=True)
+        probe = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+        ink = Image.alpha_composite(Image.new("RGBA", probe.size, "white"), probe).convert("L")
+        box = ink.point(lambda v: 255 if v < 247 else 0).getbbox()  # alles, was nicht (fast) weiss ist
+        if not box:
+            raise ValueError("nichts zu sehen")
+        clip = pymupdf.Rect(area.x0 + (box[0] - 2) / z, area.y0 + (box[1] - 2) / z,
+                            area.x0 + (box[2] + 2) / z, area.y0 + (box[3] + 2) / z) & area
+        z = (MAX_SIDE - 1) / max(clip.width, clip.height)  # MuPDF rundet angeschnittene Pixel auf
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(z, z), clip=clip, alpha=True)
+        return Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
 
 
 @app.route("/hochladen", methods=["POST"])
@@ -362,14 +414,22 @@ def upload():
         flash("Dieses Bild hast du schon geschickt, es wartet noch auf Freigabe.", "error")
         return redirect(url_for("index"))
 
+    name = f"{uuid.uuid4().hex}.png"
+    target = os.path.join(UPLOAD_DIR, name)
+    data = file.stream.read()
+    kind = vector_kind(data)
     try:
-        with Image.open(file.stream) as probe:
-            fmt = probe.format
-            probe.verify()
-        if fmt not in ALLOWED_FORMATS:
-            raise UnidentifiedImageError
-        file.stream.seek(0)
-        with Image.open(file.stream) as img:
+        if kind:
+            # Vektorgrafik (z. B. Unterschrift): nur als Pixelbild gespeichert, das Original (mit
+            # eventuellen Skripten oder Links) wird nie ausgeliefert
+            img = rasterize_vector(data, kind)
+        else:
+            with Image.open(io.BytesIO(data)) as probe:
+                fmt = probe.format
+                probe.verify()
+            if fmt not in ALLOWED_FORMATS:
+                raise UnidentifiedImageError
+            img = Image.open(io.BytesIO(data))
             img.seek(0)  # bei GIF nur das erste Bild
             if img.mode not in ("RGB", "RGBA", "L", "LA"):
                 img = img.convert("RGBA")
@@ -377,14 +437,13 @@ def upload():
             # Erst verkleinern (JPEG wird dann gleich klein dekodiert), dann drehen: spart viel RAM.
             img.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
             img = ImageOps.exif_transpose(img)
-            name = f"{uuid.uuid4().hex}.png"
-            target = os.path.join(UPLOAD_DIR, name)
-            # Neu als PNG speichern: entfernt Metadaten (z. B. GPS) und eventuelle Schadinhalte.
-            # Erst in eine Temp-Datei, damit bei einem Abbruch keine halbe Datei liegen bleibt.
-            img.save(target + ".tmp", "PNG", compress_level=6)
-            os.replace(target + ".tmp", target)
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError):
-        flash("Die Datei ist kein gueltiges Bild (erlaubt: JPG, PNG, WEBP, GIF, BMP).", "error")
+        # Neu als PNG speichern: entfernt Metadaten (z. B. GPS) und eventuelle Schadinhalte.
+        # Erst in eine Temp-Datei, damit bei einem Abbruch keine halbe Datei liegen bleibt.
+        img.save(target + ".tmp", "PNG", compress_level=6)
+        os.replace(target + ".tmp", target)
+    except Exception:  # Datei vom Nutzer: jeder Lese- oder Renderfehler heisst "kein gueltiges Bild"
+        app.logger.info("Upload abgelehnt", exc_info=True)
+        flash(f"Die Datei ist kein gueltiges Bild (erlaubt: {ALLOWED_TEXT}).", "error")
         return redirect(url_for("index"))
 
     db = get_db()
@@ -444,7 +503,8 @@ def admin():
                            start_label=start_label(request.args.get("start")),
                            rotated={row["id"] for row in queued[:printing.LABELS_PER_SHEET]
                                     if printing.image_needs_rotation(os.path.join(UPLOAD_DIR, row["filename"]))},
-                           cols=printing.SHEET_COLS,
+                           cols=printing.SHEET_COLS, sheet=current_sheet(), sheets=printing.SHEETS,
+                           open_queue=bool(request.args.get("offen")),
                            link_minutes=int(LINK_TTL.total_seconds() // 60))
 
 
@@ -486,10 +546,26 @@ def reorder_sheet():
     return redirect(url_for("admin", start=start) if start > 1 else url_for("admin"))
 
 
+@app.route("/admin/bogen/format", methods=["POST"])
+@admin_required
+def set_sheet_format():
+    """Welcher Etikettenbogen liegt ein? Gilt fuer Vorschau, Druck und den Editor beim Hochladen."""
+    sheet = request.form.get("bogen")
+    if sheet not in printing.SHEETS:
+        abort(400)
+    db = get_db()
+    db.execute("INSERT INTO settings (key, value) VALUES ('sheet', ?) "
+               "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (sheet,))
+    db.commit()
+    flash(f"Etikettenbogen: {printing.SHEETS[sheet]['name']}.", "ok")
+    start = start_label(request.form.get("start"))
+    return redirect(url_for("admin", start=start) if start > 1 else url_for("admin"))
+
+
 @app.route("/admin/bogen/<mode>", methods=["POST"])
 @admin_required
 def print_sheet(mode):
-    """Bogen drucken (HERMA 9532) oder Probedruck mit Etikettenumrissen auf Normalpapier."""
+    """Bogen drucken (gewaehlter Etikettenbogen) oder Probedruck mit Etikettenumrissen auf Normalpapier."""
     if mode not in ("drucken", "probe"):
         abort(404)
     db = get_db()
@@ -498,11 +574,13 @@ def print_sheet(mode):
     batch = sheet_queue(db)[:free]
     paths = [os.path.join(UPLOAD_DIR, row["filename"]) for row in batch]
     back = url_for("admin", start=start) if start > 1 else url_for("admin")
+    sheet = current_sheet()
     if mode == "probe":
         try:
-            job = printing.print_sheet(paths, "Probedruck Etikettenbogen", outlines=True, start=start - 1)
+            job = printing.print_sheet(paths, "Probedruck Etikettenbogen", outlines=True, start=start - 1,
+                                       sheet=sheet)
             flash(f"Probedruck ab Etikett {start} mit {len(paths)} Bild(ern) und Etikettenumrissen gesendet "
-                  f"(Auftrag {job}). Normales Papier verwenden und gegen einen HERMA-Bogen halten.", "ok")
+                  f"(Auftrag {job}). Normales Papier verwenden und gegen einen Etikettenbogen halten.", "ok")
         except (printing.PrintError, OSError) as exc:
             flash(f"Probedruck fehlgeschlagen: {exc}", "error")
         return redirect(back)
@@ -522,7 +600,7 @@ def print_sheet(mode):
         return redirect(url_for("admin"))
     db.commit()
     try:
-        job = printing.print_sheet(paths, f"Etikettenbogen ({len(paths)} Bilder)", start=start - 1)
+        job = printing.print_sheet(paths, f"Etikettenbogen ({len(paths)} Bilder)", start=start - 1, sheet=sheet)
         flash(f"Etikettenbogen ab Etikett {start} mit {len(paths)} Bild(ern) wird gedruckt (Auftrag {job}). "
               f"{free - len(paths)} freie Etiketten bleiben leer.", "ok")
     except Exception as exc:  # jeder Fehler (auch unerwartete): Bilder wieder einreihen, nichts geht verloren
@@ -565,7 +643,36 @@ def decide(upload_id, action):
     db.execute("UPDATE uploads SET status = ?, decided_at = ?, queue_pos = NULL WHERE id = ?",
                (new_status, now().isoformat(), upload_id))
     db.commit()
-    return redirect(url_for("admin"))
+    return redirect(admin_back())
+
+
+def admin_back():
+    """Zurueck zur Admin-Seite; kam die Aktion aus "Eingereihte Bilder", bleibt die Liste aufgeklappt."""
+    if request.form.get("offen"):
+        return url_for("admin", offen=1, _anchor="eingereiht")
+    return url_for("admin")
+
+
+@app.route("/admin/bilder/auswahl", methods=["POST"])
+@admin_required
+def decide_many():
+    """Mehrere eingereihte Bilder auf einmal ablehnen oder als gedruckt markieren (Haekchen-Auswahl)."""
+    new_status = {"ablehnen": "abgelehnt", "gedruckt": "gedruckt"}.get(request.form.get("action"))
+    if new_status is None:
+        abort(400)
+    ids = sorted({int(i) for i in request.form.getlist("ids") if i.isdigit()})
+    if not ids:
+        flash("Keine Bilder ausgewählt.", "error")
+        return redirect(admin_back())
+    db = get_db()
+    marks = ",".join("?" * len(ids))
+    # nur Eingereihte: was inzwischen gedruckt oder abgelehnt wurde, bleibt unveraendert
+    changed = db.execute(f"UPDATE uploads SET status = ?, decided_at = ?, queue_pos = NULL "
+                         f"WHERE status = 'freigegeben' AND id IN ({marks})",
+                         (new_status, now().isoformat(), *ids)).rowcount
+    db.commit()
+    flash(f"{changed} Bild(er) {'abgelehnt' if new_status == 'abgelehnt' else 'als gedruckt markiert'}.", "ok")
+    return redirect(admin_back())
 
 
 @app.route("/admin/bild/<int:upload_id>/kopien", methods=["POST"])
@@ -579,13 +686,13 @@ def add_copies(upload_id):
         count = 0
     if not 1 <= count < printing.LABELS_PER_SHEET:
         flash(f"Bitte 1 bis {printing.LABELS_PER_SHEET - 1} Kopien angeben.", "error")
-        return redirect(url_for("admin"))
+        return redirect(admin_back())
     db = get_db()
     row = db.execute("SELECT * FROM uploads WHERE id = ? AND status IN ('freigegeben', 'gedruckt')",
                      (upload_id,)).fetchone()
     if row is None:
         flash("Kopien gehen nur von freigegebenen oder gedruckten Bildern.", "error")
-        return redirect(url_for("admin"))
+        return redirect(admin_back())
     stamp = now().isoformat()
     db.executemany(
         "INSERT INTO uploads (user_id, filename, original_name, status, created_at, decided_at, copy_of) "
@@ -594,7 +701,7 @@ def add_copies(upload_id):
           row["copy_of"] or row["id"])] * count)
     db.commit()
     flash(f"{count} Kopie(n) eingereiht: {len(sheet_queue(db))} Bild(er) warten auf den Bogen.", "ok")
-    return redirect(url_for("admin"))
+    return redirect(admin_back())
 
 
 def new_invite():

@@ -99,7 +99,7 @@ main { max-width: 980px; margin: 0 auto; padding: 2rem 1rem 4rem; }
 
 /* --------------------------------------------------------------- Formulare */
 label { display: block; margin-bottom: 1rem; font-size: .9rem; color: var(--muted); }
-input:not([type=file]):not([type=hidden]):not([type=range]), select {
+input:not([type=file]):not([type=hidden]):not([type=range]):not([type=checkbox]), select {
   display: block; width: 100%; margin-top: .35rem; padding: .8rem .95rem; font: inherit;
   font-size: 1rem; color: var(--text); background: var(--card); border: 1px solid var(--border);
   border-radius: 12px; transition: border-color .15s, box-shadow .15s; }
@@ -176,7 +176,7 @@ code { overflow-wrap: anywhere; }
 
 details summary { cursor: pointer; margin: 1rem 0 .5rem; font-weight: 700; color: var(--link); }
 
-/* ---------------------------- Etikettenbogen HERMA 9532 (3 x 8, 63,5 : 33,9) */
+/* ------------------ Etikettenbogen 3 x 8: Avery Zweckform 3475 (70 : 36), HERMA 9532 (63,5 : 33,9) */
 .start-form { margin: .5rem 0 1rem; }
 .start-form label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; color: var(--text); }
 .start-form select { width: auto; margin: 0; padding: .5rem .8rem; font-family: var(--mono); font-size: .85rem; }
@@ -184,14 +184,22 @@ details summary { cursor: pointer; margin: 1rem 0 .5rem; font-weight: 700; color
 .sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px 5px; max-width: 380px;
   margin: 1rem 0 1.25rem; padding: 14px 10px; background: var(--soft); border-radius: 6px;
   box-shadow: inset 0 0 0 1px var(--hairline), var(--shadow); }
-.sheet .label { aspect-ratio: 63.5 / 33.9; display: flex; align-items: center; justify-content: center;
+.sheet .label { aspect-ratio: 70 / 36; display: flex; align-items: center; justify-content: center;
   overflow: hidden; background: #fff; border-radius: 4px; box-shadow: 0 0 0 1px var(--hairline); }
 .sheet .label.filled { box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, .08); }
 .sheet .label.used { background: repeating-linear-gradient(45deg, var(--hairline) 0 4px, transparent 4px 8px); }
 .sheet .label img { max-width: 100%; max-height: 100%; object-fit: contain; filter: grayscale(1); }
 /* Hochformat wie im Druck um 90 Grad gegen den Uhrzeigersinn drehen. Vor dem Drehen gilt:
-   Breite <= Etikettenhoehe (33,9/63,5 = 53,4 % der Etikettenbreite), Hoehe <= Etikettenbreite (187 %) */
-.sheet .label img.rot { max-width: 53.4%; max-height: 187.3%; transform: rotate(-90deg); }
+   Breite <= Etikettenhoehe (36/70 = 51,4 % der Etikettenbreite), Hoehe <= Etikettenbreite (194 %) */
+.sheet .label img.rot { max-width: 51.4%; max-height: 194.4%; transform: rotate(-90deg); }
+.sheet.herma9532 .label { aspect-ratio: 63.5 / 33.9; }
+.sheet.herma9532 .label img.rot { max-width: 53.4%; max-height: 187.3%; }
+
+/* Mehrfachauswahl bei "Eingereihte Bilder" */
+#eingereiht { scroll-margin-top: 4.5rem; }  /* nach einer Aktion dorthin springen, nicht unter die Kopfzeile */
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: .5rem 0 1rem; }
+label.pick { display: inline-flex; align-items: center; gap: .4rem; margin: 0; color: var(--text); cursor: pointer; }
+label.pick input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--link); }
 
 /* ----------------------------------------- Seitenaufbau: gestaffelt einblenden */
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }

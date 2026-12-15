@@ -13,7 +13,7 @@
 
 <p align="center">
   Eine kleine Web-App auf meinem Homeserver: Freunde laden ein Bild hoch, ich gebe es frei,<br>
-  und es kommt als schwarz-weißer Sticker auf einen HERMA-Etikettenbogen aus meinem Laserdrucker.
+  und es kommt als schwarz-weißer Sticker auf einen Avery-Zweckform-Etikettenbogen aus meinem Laserdrucker.
 </p>
 
 ---
@@ -39,7 +39,10 @@ Jeder Freund sieht seine Bilder als eingeklebte Sticker, mit Status von *wartet 
 
 - **Einladung statt offener Registrierung:** Einmal-Links, 1 Stunde gültig, jederzeit zurückziehbar
 - **Kontingent:** 3 Bilder pro Woche und Person, serverseitig geprüft
-- **Bild-Editor im Browser:** verschieben, zoomen, drehen, genau im Format 63,5 × 33,9 mm
+- **Bild-Editor im Browser:** verschieben, zoomen, drehen, genau im Format 70 × 36 mm
+- **Vektor-Upload:** SVG und PDF (z. B. eine Unterschrift) werden scharf gerastert und auf den Inhalt zugeschnitten
+- **Zwei Bogenformate:** Avery Zweckform 3475 (70 × 36 mm) oder HERMA 9532 (63,5 × 33,9 mm), im Admin umschaltbar
+- **Mehrfachauswahl:** eingereihte Bilder per Häkchen gesammelt ablehnen oder als gedruckt markieren
 - **Bogen-Planung:** Start-Etikett wählbar, Hochformat wird gedreht, Kopien auf mehrere Etiketten, Probedruck auf Normalpapier
 - **Selbstheilender Druck:** Ist der Drucker aus, richtet sich die Warteschlange ein, sobald er wieder da ist
 
@@ -52,7 +55,7 @@ flowchart LR
     N --> A["Flask-App<br/>gunicorn"]
     A --- D[("SQLite<br/>+ Bilder")]
     A -- IPP --> C["CUPS<br/>internes Netz"]
-    C --> P["🖨️ Laserdrucker<br/>HERMA 9532"]
+    C --> P["🖨️ Laserdrucker<br/>Avery Zweckform 3475"]
     L["certbot<br/>Let's Encrypt"] -.-> N
 ```
 
@@ -90,4 +93,4 @@ Drucker über `PRINTER_URI` in `.env` (siehe `.env.example`). Zu sichern sind nu
 
 </details>
 
-<p align="center"><sub>Die Sticker in den Screenshots sind Demo-Motive. Schriften: TeX Gyre Heros und IBM Plex Mono, selbst gehostet.<br>Code unter <a href="LICENSE">MIT-Lizenz</a>. Name und Logo sind davon ausgenommen.</sub></p>
+<p align="center"><sub>Die Sticker in den Screenshots sind Demo-Motive. Schriften: TeX Gyre Heros und IBM Plex Mono, selbst gehostet.<br>Code unter <a href="LICENSE">MIT-Lizenz</a>. Name und Logo sind davon ausgenommen. Abhängigkeit PyMuPDF steht unter AGPL-3.0.</sub></p>

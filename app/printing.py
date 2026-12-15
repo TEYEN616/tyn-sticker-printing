@@ -95,15 +95,20 @@ def print_image_a4(path, job_name):
 
 
 # --------------------------------------------------------------- Etikettenbogen
-# HERMA 9532 (Outdoor-Folie, A4): 3 Spalten x 8 Reihen, Etikett 63,5 x 33,9 mm.
-# Masse aus der HERMA-Stanzvorlage 9532_SV.pdf: Rand links 7,21 mm, oben 12,9 mm,
-# Spaltenabstand 2,54 mm, Reihen ohne Abstand (3*63,5 + 2*2,54 + 2*7,21 = 210 mm).
+# Waehlbare A4-Etikettenboegen, beide 3 Spalten x 8 Reihen (Masse in mm).
+# inset = Abstand des Bildes zum Etikettenrand, damit Druckerversaetze nicht abschneiden.
 SHEET_COLS, SHEET_ROWS = 3, 8
 LABELS_PER_SHEET = SHEET_COLS * SHEET_ROWS
-LABEL_W_MM, LABEL_H_MM = 63.5, 33.9
-LEFT_MM, TOP_MM, GAP_X_MM, GAP_Y_MM = 7.21, 12.9, 2.54, 0.0
-# Abstand des Bildes zum Etikettenrand, damit kleine Druckerversaetze nicht abschneiden
-INSET_MM = float(os.environ.get("LABEL_INSET_MM", "1.5"))
+SHEETS = {
+    # ohne Zwischenraeume, Rand oben/unten 4,5, links/rechts 0 (3*70 = 210, 4,5 + 8*36 + 4,5 = 297).
+    # 4 mm Abstand (Avery-Empfehlung) haelt die aeusseren Spalten aus dem unbedruckbaren Blattrand.
+    "avery3475": {"name": "Avery Zweckform 3475", "w": 70.0, "h": 36.0,
+                  "left": 0.0, "top": 4.5, "gap_x": 0.0, "gap_y": 0.0, "inset": 4.0},
+    # Outdoor-Folie; Masse aus der HERMA-Stanzvorlage 9532_SV.pdf (3*63,5 + 2*2,54 + 2*7,21 = 210)
+    "herma9532": {"name": "HERMA 9532", "w": 63.5, "h": 33.9,
+                  "left": 7.21, "top": 12.9, "gap_x": 2.54, "gap_y": 0.0, "inset": 1.5},
+}
+DEFAULT_SHEET = "avery3475"
 # Feinjustierung, falls der Drucker das Bild verschoben druckt (positiv = nach rechts/unten)
 OFFSET_X_MM = float(os.environ.get("PRINT_OFFSET_X_MM", "0"))
 OFFSET_Y_MM = float(os.environ.get("PRINT_OFFSET_Y_MM", "0"))
@@ -113,15 +118,19 @@ def _px(mm):
     return round(mm / 25.4 * DPI)
 
 
-def label_box(index, inset_mm=0.0):
-    """Pixel-Rechteck (x0, y0, x1, y1) von Etikett Nr. index (zeilenweise, oben links = 0)."""
+def label_box(index, inset=False, sheet=DEFAULT_SHEET):
+    """Pixel-Rechteck (x0, y0, x1, y1) von Etikett Nr. index (zeilenweise, oben links = 0).
+
+    inset=True: nur der Bereich fuers Bild (Etikett minus Abstand zum Rand)."""
+    s = SHEETS[sheet]
+    pad = s["inset"] if inset else 0.0
     row, col = divmod(index, SHEET_COLS)
-    x = LEFT_MM + col * (LABEL_W_MM + GAP_X_MM) + OFFSET_X_MM + inset_mm
-    y = TOP_MM + row * (LABEL_H_MM + GAP_Y_MM) + OFFSET_Y_MM + inset_mm
-    return (_px(x), _px(y), _px(x + LABEL_W_MM - 2 * inset_mm), _px(y + LABEL_H_MM - 2 * inset_mm))
+    x = s["left"] + col * (s["w"] + s["gap_x"]) + OFFSET_X_MM + pad
+    y = s["top"] + row * (s["h"] + s["gap_y"]) + OFFSET_Y_MM + pad
+    return (_px(x), _px(y), _px(x + s["w"] - 2 * pad), _px(y + s["h"] - 2 * pad))
 
 
-def should_rotate(width, height, box_w=LABEL_W_MM, box_h=LABEL_H_MM):
+def should_rotate(width, height, box_w=SHEETS[DEFAULT_SHEET]["w"], box_h=SHEETS[DEFAULT_SHEET]["h"]):
     """Bild drehen, wenn seine Ausrichtung nicht zum Etikett passt (Hochformat auf querem Etikett).
 
     Dieselbe Regel nutzt die Vorschau auf der Admin-Seite, damit sie dem Druck entspricht.
@@ -145,8 +154,8 @@ def image_needs_rotation(path):
         return False
 
 
-def render_sheet(paths, outlines=False, start=0):
-    """Bilder auf einen HERMA-9532-Bogen setzen, zeilenweise ab Etikett Nr. start (0 = oben links).
+def render_sheet(paths, outlines=False, start=0, sheet=DEFAULT_SHEET):
+    """Bilder auf einen Etikettenbogen (SHEETS) setzen, zeilenweise ab Etikett Nr. start (0 = oben links).
 
     start > 0: die ersten Etiketten sind schon verbraucht und bleiben frei.
     outlines=True zeichnet zusaetzlich die Etikettenumrisse - fuer einen Probedruck auf Normalpapier;
@@ -158,13 +167,13 @@ def render_sheet(paths, outlines=False, start=0):
         raise ValueError("zu viele Bilder fuer die freien Etiketten")
     page = Image.new("L", A4, 255)
     for offset, path in enumerate(paths):
-        x0, y0, x1, y1 = label_box(start + offset, INSET_MM)
+        x0, y0, x1, y1 = label_box(start + offset, inset=True, sheet=sheet)
         img = _fit_into(_load_gray(path), x1 - x0, y1 - y0)
         page.paste(img, (x0 + (x1 - x0 - img.width) // 2, y0 + (y1 - y0 - img.height) // 2))
     if outlines:
         draw = ImageDraw.Draw(page)
         for index in range(LABELS_PER_SHEET):
-            box = label_box(index)
+            box = label_box(index, sheet=sheet)
             draw.rounded_rectangle(box, radius=_px(2), outline=128, width=3)
             if index < start:
                 draw.line(box, fill=160, width=3)
@@ -174,5 +183,5 @@ def render_sheet(paths, outlines=False, start=0):
     return out.getvalue()
 
 
-def print_sheet(paths, job_name, outlines=False, start=0):
-    return print_png(render_sheet(paths, outlines, start), job_name)
+def print_sheet(paths, job_name, outlines=False, start=0, sheet=DEFAULT_SHEET):
+    return print_png(render_sheet(paths, outlines, start, sheet), job_name)
