@@ -8,7 +8,7 @@
   <img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-1d1d1f?style=flat-square&logo=docker&logoColor=white">
   <img alt="nginx" src="https://img.shields.io/badge/nginx-HTTPS-1d1d1f?style=flat-square&logo=nginx&logoColor=white">
   <img alt="CUPS" src="https://img.shields.io/badge/CUPS-IPP_Everywhere-1d1d1f?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-27_grün-248a3d?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-33_grün-248a3d?style=flat-square">
 </p>
 
 <p align="center">
