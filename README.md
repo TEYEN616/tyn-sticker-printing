@@ -1,67 +1,31 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
-  <img alt="TYN Sticker Printing – Stickerdruck." src="docs/banner-light.png">
-</picture>
+<div align="center">
 
-<p align="center">
-  <img alt="Python" src="https://img.shields.io/badge/Python-Flask-1d1d1f?style=flat-square&logo=python&logoColor=white">
-  <img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-1d1d1f?style=flat-square&logo=docker&logoColor=white">
-  <img alt="nginx" src="https://img.shields.io/badge/nginx-HTTPS-1d1d1f?style=flat-square&logo=nginx&logoColor=white">
-  <img alt="CUPS" src="https://img.shields.io/badge/CUPS-IPP_Everywhere-1d1d1f?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-33_grün-248a3d?style=flat-square">
-</p>
+<img src="app/static/logo.png" width="96" alt="">
 
-<p align="center">
-  Eine kleine Web-App auf meinem Homeserver: Freunde laden ein Bild hoch, ich gebe es frei,<br>
-  und es kommt als schwarz-weißer Sticker auf einen Avery-Zweckform-Etikettenbogen aus meinem Laserdrucker.
-</p>
+# TYN Sticker Printing
 
----
+**Freunde laden ein Bild hoch, ich gebe es frei, mein Laserdrucker macht einen Sticker daraus.**
 
-## So funktioniert's
+<img alt="Python" src="https://img.shields.io/badge/Python-C21D15?style=for-the-badge&logo=python&logoColor=white">
+<img alt="Flask" src="https://img.shields.io/badge/Flask-C21D15?style=for-the-badge&logo=flask&logoColor=white">
+<img alt="Docker Compose" src="https://img.shields.io/badge/Docker_Compose-C21D15?style=for-the-badge&logo=docker&logoColor=white">
+<img alt="nginx" src="https://img.shields.io/badge/nginx-C21D15?style=for-the-badge&logo=nginx&logoColor=white">
+<img alt="CUPS" src="https://img.shields.io/badge/CUPS-C21D15?style=for-the-badge">
 
-|  |  |  |
-| :---: | :---: | :---: |
-| **1 · Hochladen** | **2 · Freigeben** | **3 · Drucken** |
-| Bild auswählen und im Etikettenrahmen zuschneiden, direkt am Handy. | Nichts wird gedruckt, bevor ich es freigegeben habe. | 24 Sticker pro Bogen, Reihenfolge per Drag & Drop. |
-| <img src="docs/editor-mobil.png" width="240" alt="Bild-Editor am Handy"> | <img src="docs/sticker-buch-light.png" width="300" alt="Sticker-Buch mit Status"> | <img src="docs/admin-bogen-light.png" width="200" alt="Vorschau des Etikettenbogens"> |
+<br><br>
 
-## Das Sticker-Buch
+<img src="docs/kopf.png" width="100%" alt="Bild hochladen, Status im Sticker-Buch, fertiger Etikettenbogen">
 
-Jeder Freund sieht seine Bilder als eingeklebte Sticker, mit Status von *wartet auf Freigabe* bis *gedruckt*. Hell- und Dunkelmodus folgen dem Gerät.
+</div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/sticker-buch-dark.png">
-  <img alt="Sticker-Buch" src="docs/sticker-buch-light.png">
-</picture>
+**Mein Gedanke:** So klein wie möglich. Vier Container auf einem alten Mini-PC mit 4 GB RAM, Kubernetes wäre dafür nur Ballast.
 
-## Was drin steckt
+- **Nur mit Einladung:** Einmal-Link, 3 Bilder pro Woche
+- **Nichts ohne Freigabe:** Ich sehe jedes Bild, bevor es gedruckt wird
+- **Getestet:** 33 automatische Tests
 
-- **Einladung statt offener Registrierung:** Einmal-Links, 1 Stunde gültig, jederzeit zurückziehbar
-- **Kontingent:** 3 Bilder pro Woche und Person, serverseitig geprüft
-- **Bild-Editor im Browser:** verschieben, zoomen, drehen, genau im Format 70 × 36 mm
-- **Vektor-Upload:** SVG und PDF (z. B. eine Unterschrift) werden scharf gerastert und auf den Inhalt zugeschnitten
-- **Zwei Bogenformate:** Avery Zweckform 3475 (70 × 36 mm) oder HERMA 9532 (63,5 × 33,9 mm), im Admin umschaltbar
-- **Mehrfachauswahl:** eingereihte Bilder per Häkchen gesammelt ablehnen oder als gedruckt markieren
-- **Bogen-Planung:** Start-Etikett wählbar, Hochformat wird gedreht, Kopien auf mehrere Etiketten, Probedruck auf Normalpapier
-- **Selbstheilender Druck:** Ist der Drucker aus, richtet sich die Warteschlange ein, sobald er wieder da ist
-
-## Architektur
-
-```mermaid
-flowchart LR
-    F["📱 Freunde<br/>(Browser)"] -- HTTPS --> R["Router<br/>nur Port 80 / 443"]
-    R --> N["nginx<br/>TLS · CSP · Rate-Limit"]
-    N --> A["Flask-App<br/>gunicorn"]
-    A --- D[("SQLite<br/>+ Bilder")]
-    A -- IPP --> C["CUPS<br/>internes Netz"]
-    C --> P["🖨️ Laserdrucker<br/>Avery Zweckform 3475"]
-    L["certbot<br/>Let's Encrypt"] -.-> N
-```
-
-Alles läuft per **Docker Compose** auf einem alten Mini-PC (Celeron, 4 GB RAM). Kubernetes wäre für vier Container nur Ballast.
-
-## Sicherheit
+<details>
+<summary><b>Sicherheit</b></summary>
 
 | | |
 | :--- | :--- |
@@ -70,6 +34,8 @@ Alles läuft per **Docker Compose** auf einem alten Mini-PC (Celeron, 4 GB RAM).
 | 🌐 **Netz** | HTTPS mit HSTS, Content-Security-Policy ohne Inline-JS, Login-Drosselung pro echter IP |
 | 🖼️ **Uploads** | Format- und Größenprüfung, Neu-Kodierung als PNG ohne Metadaten |
 | 🔄 **Betrieb** | Images wöchentlich und nach dem Hochfahren neu gebaut, Trivy-Scan ohne kritische Funde |
+
+</details>
 
 <details>
 <summary><b>Selbst betreiben</b></summary>
@@ -93,4 +59,4 @@ Drucker über `PRINTER_URI` in `.env` (siehe `.env.example`). Zu sichern sind nu
 
 </details>
 
-<p align="center"><sub>Die Sticker in den Screenshots sind Demo-Motive. Schriften: TeX Gyre Heros und IBM Plex Mono, selbst gehostet.<br>Code unter <a href="LICENSE">MIT-Lizenz</a>. Name und Logo sind davon ausgenommen. Abhängigkeit PyMuPDF steht unter AGPL-3.0.</sub></p>
+<sub>Die Motive im Bild sind Demos (Symbole: Tabler Icons). Code unter [MIT-Lizenz](LICENSE), Name und Logo ausgenommen. PyMuPDF steht unter AGPL-3.0.</sub>
