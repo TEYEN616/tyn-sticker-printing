@@ -24,6 +24,67 @@
 - **Nichts ohne Freigabe:** Ich sehe jedes Bild, bevor es gedruckt wird
 - **Getestet:** 33 automatische Tests
 
+## Ablauf
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> wartet: Freund lädt hoch
+    wartet --> freigegeben: ich gebe frei
+    wartet --> abgelehnt: ich lehne ab
+    freigegeben --> gedruckt: Bogen drucken
+    gedruckt --> freigegeben: nochmal drucken
+```
+
+## Aufbau
+
+```mermaid
+flowchart TB
+    F["Browser der Freunde"] -->|HTTPS| N
+    subgraph S["Mini-PC mit Docker Compose"]
+        N["nginx<br/>HTTPS, Login-Drosselung"] --> A["Flask-App<br/>Regeln und Freigabe"]
+        A --> D[("SQLite<br/>und Bilder")]
+        A -->|Druckauftrag| C["CUPS<br/>Druckdienst"]
+        Z["certbot<br/>erneuert das Zertifikat"] -.-> N
+    end
+    C -->|IPP| P["Laserdrucker"]
+```
+
+<details>
+<summary><b>Datenmodell, vereinfacht</b></summary>
+
+```mermaid
+erDiagram
+    users ||--o{ uploads : "lädt hoch"
+    users |o--o| invites : "registriert sich mit"
+    users ||--o{ password_resets : "setzt Passwort zurück mit"
+    users {
+        int id PK
+        text username
+        text pw_hash "scrypt"
+        bool is_admin
+    }
+    uploads {
+        int id PK
+        int user_id FK
+        text filename
+        text status "wartet, freigegeben, abgelehnt, gedruckt"
+        int queue_pos "Platz auf dem Bogen"
+    }
+    invites {
+        text code PK
+        text expires_at
+        int used_by FK
+    }
+    password_resets {
+        text token_hash PK "nur SHA-256"
+        int user_id FK
+        text expires_at
+    }
+```
+
+</details>
+
 <details>
 <summary><b>Sicherheit</b></summary>
 
