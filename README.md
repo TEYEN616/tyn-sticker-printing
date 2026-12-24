@@ -28,7 +28,7 @@
 
 ```mermaid
 stateDiagram-v2
-    direction LR
+    direction TB
     [*] --> wartet: Freund lädt hoch
     wartet --> freigegeben: ich gebe frei
     wartet --> abgelehnt: ich lehne ab
